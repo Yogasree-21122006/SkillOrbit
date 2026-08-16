@@ -172,3 +172,12 @@ class SubmitAnswerRequest(BaseModel):
     session_id: UUID
     question_id: UUID
     user_answer: str
+
+class RealJobSearchRequest(BaseModel):
+    query: Optional[str] = None
+    role: Optional[str] = None
+    skills: Optional[List[str]] = Field(default_factory=list)
+    location: Optional[str] = None
+    employment_type: Optional[str] = None
+    page: Optional[int] = 1
+    num_pages: Optional[int] = 1

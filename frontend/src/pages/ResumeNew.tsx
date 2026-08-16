@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabaseClient';
 import { 
   Save, Sparkles, FileDown, RotateCw, X, 
   Layout as LayoutIcon, User, Award, Briefcase, BookOpen, Folder, 
-  FileText, CheckCircle2, ChevronRight
+  FileText, CheckCircle2, ChevronRight, Layers
 } from 'lucide-react';
 import { ResumePreview } from '../components/ResumePreview';
 import { AlertBanner } from '../components/AlertBanner';
@@ -26,6 +26,10 @@ export const ResumeNew: React.FC = () => {
   // Resume state
   const [title, setTitle] = useState('My Professional Resume');
   const [template, setTemplate] = useState('classic');
+  const [pageFormat, setPageFormat] = useState<'1-page' | '2-page'>(
+    searchParams.get('pages') === '2' ? '2-page' : '1-page'
+  );
+  const [activePage, setActivePage] = useState<1 | 2 | 'both'>(1);
   const [skills, setSkills] = useState<string[]>([]);
   const [skillInput, setSkillInput] = useState('');
   
@@ -332,6 +336,32 @@ export const ResumeNew: React.FC = () => {
         <div className="flex items-center gap-3">
           <FileText className="h-4 w-4 text-indigo-600" />
           <span className="font-bold text-xs sm:text-sm text-slate-900 border-b border-slate-100 px-1 py-0.5 max-w-xs truncate">{title}</span>
+          
+          {/* 1-Page vs 2-Page Format Switcher */}
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 ml-2">
+            <button
+              type="button"
+              onClick={() => setPageFormat('1-page')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                pageFormat === '1-page'
+                  ? 'bg-white text-indigo-600 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>📄 1-Page</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPageFormat('2-page')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                pageFormat === '2-page'
+                  ? 'bg-white text-indigo-600 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>📑 2-Page</span>
+            </button>
+          </div>
         </div>
 
         {/* Action button bar */}
@@ -412,30 +442,36 @@ export const ResumeNew: React.FC = () => {
             {/* layouts tab */}
             {activeTab === 'layouts' && (
               <div className="space-y-3">
-                <p className="text-[10px] text-slate-500 leading-normal">Choose your structural template. The canvas on the right will swap styles dynamically.</p>
+                <p className="text-[10px] text-slate-500 leading-normal">Choose your distinct structural template. The canvas on the right will swap styles dynamically.</p>
                 <div className="space-y-2">
                   {[
-                    { id: 'classic', name: 'Classic Corporate', desc: 'Serif font, centered elegant title layouts.', color: 'bg-slate-400' },
-                    { id: 'modern', name: 'Modern Indigo', desc: 'Sans-serif, left border bold accents.', color: 'bg-indigo-600' },
-                    { id: 'minimalist', name: 'Minimalist Clean', desc: 'Thin dividers, slate subtexts.', color: 'bg-slate-250' },
-                    { id: 'creative', name: 'Creative Sidebar', desc: 'Two-column sidebar page structure.', color: 'bg-emerald-500' },
-                    { id: 'executive', name: 'Executive Slate', desc: 'Dark top header banner columns.', color: 'bg-slate-900' }
+                    { id: 'creative', name: 'Silicon Valley Two-Column', desc: 'Dark high-contrast sidebar, profile avatar, modern timeline.', color: 'bg-indigo-600' },
+                    { id: 'classic', name: 'Harvard Ivy League ATS', desc: 'Serif academic typography, centered elegant rules.', color: 'bg-slate-700' },
+                    { id: 'executive', name: 'Executive Navy & Gold', desc: 'Deep slate banner with warm gold accents and leadership sections.', color: 'bg-amber-600' },
+                    { id: 'developer', name: 'Terminal & Code Engineer', desc: 'Monospace code tags, production stack badges, dark header.', color: 'bg-emerald-500' },
+                    { id: 'startup', name: 'Startup Teal & Emerald', desc: 'Vibrant gradient banner, impact metrics, and clean card borders.', color: 'bg-teal-500' },
+                    { id: 'minimalist', name: 'Swiss Minimalist Grid', desc: 'High-contrast black & white, numbered 01/02 sections.', color: 'bg-slate-300' },
                   ].map((t) => (
                     <div
                       key={t.id}
                       onClick={() => setTemplate(t.id)}
-                      className={`cursor-pointer border rounded-xl p-3 flex flex-col justify-between min-h-[68px] shadow-sm transition-all ${
+                      className={`cursor-pointer border rounded-xl p-3 flex flex-col justify-between min-h-[68px] shadow-xs transition-all ${
                         template === t.id
-                          ? 'border-indigo-600 ring-2 ring-indigo-500/10 bg-indigo-50/30'
+                          ? 'border-indigo-600 ring-2 ring-indigo-500/15 bg-indigo-50/40'
                           : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50'
                       }`}
                     >
                       <div>
-                        <h4 className="font-bold text-xxs text-slate-900">{t.name}</h4>
-                        <p className="text-[9px] text-slate-500 mt-0.5 leading-normal">{t.desc}</p>
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-bold text-xs text-slate-900">{t.name}</h4>
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
+                            {pageFormat}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 mt-1 leading-normal">{t.desc}</p>
                       </div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <div className={`h-1.5 w-4 rounded-sm ${t.color}`}></div>
+                      <div className="flex items-center gap-1.5 mt-2">
+                        <div className={`h-2 w-5 rounded-sm ${t.color}`}></div>
                         <span className="text-[9px] text-slate-400 capitalize">{t.id} template</span>
                       </div>
                     </div>
@@ -690,42 +726,109 @@ export const ResumeNew: React.FC = () => {
         </div>
 
         {/* 3. Right Canva Workspace Area (Realistic Floating Sheet Workspace) */}
-        <div className="flex-grow bg-slate-100/70 p-6 sm:p-10 overflow-y-auto flex justify-center items-start z-0 select-none print:p-0 print:bg-white print:overflow-visible">
-          <div className="w-full max-w-[730px] shadow-2xl transition-all duration-300 border border-slate-200/50 rounded-sm print:shadow-none print:border-0 print:max-w-none print:w-full print:p-0 print:m-0">
-            
-            {/* Interactive Canvas Previews */}
-            <div className="cursor-pointer relative group print:cursor-default">
-              <ResumePreview
-                title={title}
-                templateUsed={template}
-                content={{
-                  skills,
-                  education_details: eduText,
-                  experience_details: expText,
-                  project_details: projText,
-                  internships_details: internshipsText,
-                  certificates_details: certsText,
-                  achievements_details: achievementsText,
-                  custom_section_heading: customHeading,
-                  custom_section_content: customContent,
-                  avatar_base64: avatarBase64
-                }}
-                fullName={profileName}
-                email={profileContact.email}
-                phone={profileContact.phone}
-                location={profileContact.location}
-              />
+        <div className="flex-grow bg-slate-100/70 overflow-y-auto flex flex-col justify-between items-center z-0 select-none print:p-0 print:bg-white print:overflow-visible relative">
+          
+          <div className="p-6 sm:p-10 w-full flex justify-center items-start flex-grow">
+            <div className="w-full max-w-[730px] transition-all duration-300 print:max-w-none print:w-full print:p-0 print:m-0">
               
-              {/* Overlay prompt indicating interactive clicks */}
-              <div className="absolute inset-0 bg-indigo-500/5 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-start items-end p-2 pointer-events-none print:hidden">
-                <span className="bg-indigo-600 text-white font-bold text-[9px] px-2 py-0.5 rounded shadow-md uppercase tracking-wider flex items-center gap-1">
-                  <Sparkles className="h-2.5 w-2.5" />
-                  Interactive Layout Canvas
+              {/* Interactive Canvas Previews */}
+              <div className="cursor-pointer relative group print:cursor-default">
+                <ResumePreview
+                  title={title}
+                  templateUsed={template}
+                  pageFormat={pageFormat}
+                  activePage={activePage}
+                  content={{
+                    skills,
+                    education_details: eduText,
+                    experience_details: expText,
+                    project_details: projText,
+                    internships_details: internshipsText,
+                    certificates_details: certsText,
+                    achievements_details: achievementsText,
+                    custom_section_heading: customHeading,
+                    custom_section_content: customContent,
+                    avatar_base64: avatarBase64
+                  }}
+                  fullName={profileName}
+                  email={profileContact.email}
+                  phone={profileContact.phone}
+                  location={profileContact.location}
+                />
+                
+                {/* Overlay prompt indicating interactive clicks */}
+                <div className="absolute inset-0 bg-indigo-500/5 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-start items-end p-2 pointer-events-none print:hidden">
+                  <span className="bg-indigo-600 text-white font-bold text-[9px] px-2 py-0.5 rounded shadow-md uppercase tracking-wider flex items-center gap-1">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    Interactive Layout Canvas
+                  </span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          {/* Excel-style Sheet Navigation Bar at Bottom */}
+          {pageFormat === '2-page' && (
+            <div className="sticky bottom-0 w-full bg-white/95 backdrop-blur-md border-t border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-lg z-20 print:hidden">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                  Excel Sheets:
+                </span>
+                
+                {/* Sheet 1 Button */}
+                <button
+                  type="button"
+                  onClick={() => setActivePage(1)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                    activePage === 1
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-500/20'
+                      : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Sheet 1 / Page 1 (Profile & Experience)</span>
+                </button>
+
+                {/* Sheet 2 Button */}
+                <button
+                  type="button"
+                  onClick={() => setActivePage(2)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                    activePage === 2
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-500/20'
+                      : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Sheet 2 / Page 2 (Portfolio & Credentials)</span>
+                </button>
+
+                {/* View Both Sheets Button */}
+                <button
+                  type="button"
+                  onClick={() => setActivePage('both')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                    activePage === 'both'
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-500/20'
+                      : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>📑 Both Sheets</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>Active Canvas:</span>
+                <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold px-2 py-0.5 rounded text-[11px]">
+                  {activePage === 'both' ? 'Both Sheets (1 & 2)' : `Page ${activePage} of 2`}
                 </span>
               </div>
             </div>
+          )}
 
-          </div>
         </div>
 
       </div>

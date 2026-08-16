@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { QuestionCard } from '../components/QuestionCard';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { AlertBanner } from '../components/AlertBanner';
-import { RotateCw, ArrowRight, CheckCircle2, Award } from 'lucide-react';
+import { RotateCw, ArrowRight, Award } from 'lucide-react';
 import apiClient from '../lib/apiClient';
 
 export const InterviewSession: React.FC = () => {
@@ -171,7 +171,7 @@ export const InterviewSession: React.FC = () => {
         </div>
       </div>
 
-      {alert && <AlertBanner type={alert.type} message={alert.message} />}
+      {alert && <AlertBanner type={(alert as { type: 'success' | 'error'; message: string }).type} message={(alert as { type: 'success' | 'error'; message: string }).message} />}
 
       {/* Dynamic Question layout Card */}
       <QuestionCard

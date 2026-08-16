@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { AlertBanner } from '../components/AlertBanner';
 import { ScoreBadge } from '../components/ScoreBadge';
-import { Award, ArrowRight, CornerDownRight, CheckCircle2, AlertTriangle, ArrowLeft } from 'lucide-react';
+import { Award, CornerDownRight, CheckCircle2, AlertTriangle, ArrowLeft } from 'lucide-react';
 
 export const InterviewSummary: React.FC = () => {
   const { id } = useParams<{ id: string }>();

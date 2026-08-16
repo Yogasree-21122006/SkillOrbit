@@ -1,6 +1,10 @@
 import os
 import json
 import random
+import smtplib
+import threading
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from uuid import UUID
@@ -20,6 +24,7 @@ from models import (
     JobMatchRequest,
     StartInterviewRequest,
     SubmitAnswerRequest,
+    RealJobSearchRequest,
     ResumeStatus,
     InterviewStatus,
     QuestionType
@@ -72,8 +77,14 @@ async def query_gemini(prompt: str) -> Optional[str]:
     if not api_key:
         return None
     
-    # Using the stable Gemini 1.5 Flash text model
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+    # Try modern models with fallback if one is experiencing 503/429 spikes
+    models_to_try = [
+        "gemini-flash-latest",
+        "gemini-3.7-flash",
+        "gemini-3.5-flash",
+        "gemini-pro-latest"
+    ]
+    
     headers = {"Content-Type": "application/json"}
     payload = {
         "contents": [{
@@ -84,26 +95,24 @@ async def query_gemini(prompt: str) -> Optional[str]:
         }
     }
     
-    max_retries = 3
-    for attempt in range(max_retries):
+    for model_name in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         try:
             async with httpx.AsyncClient() as client:
-                response = await client.post(url, headers=headers, json=payload, timeout=25.0)
+                response = await client.post(url, headers=headers, json=payload, timeout=20.0)
                 if response.status_code == 200:
                     result = response.json()
-                    return result["candidates"][0]["content"]["parts"][0]["text"]
-                elif response.status_code in [429, 503] and attempt < max_retries - 1:
-                    print(f"Gemini API returned status code {response.status_code}. Retrying in 1s (attempt {attempt + 1}/{max_retries})...")
-                    await asyncio.sleep(1.0)
+                    candidates = result.get("candidates", [])
+                    if candidates and "content" in candidates[0]:
+                        return candidates[0]["content"]["parts"][0]["text"]
+                elif response.status_code in [429, 503]:
+                    print(f"Model {model_name} returned {response.status_code}. Trying next model fallback...")
+                    continue
                 else:
-                    print(f"Gemini API returned status code {response.status_code}: {response.text}")
-                    break
-        except (httpx.RequestError, asyncio.TimeoutError) as e:
-            if attempt < max_retries - 1:
-                print(f"Connection error during Gemini query: {e}. Retrying in 1s...")
-                await asyncio.sleep(1.0)
-            else:
-                print(f"Failed to query Gemini after {max_retries} attempts due to exception: {e}")
+                    print(f"Model {model_name} failed ({response.status_code}): {response.text[:200]}")
+        except Exception as e:
+            print(f"Connection error calling {model_name}: {e}. Trying fallback...")
+            continue
     
     return None
 
@@ -123,6 +132,115 @@ def clean_json_response(raw_text: str) -> Optional[Dict[str, Any]]:
     except Exception as e:
         print(f"Failed to parse cleaned JSON: {e}. Raw: {raw_text}")
         return None
+
+# --------------------------------------------------------------------------
+# 0. WELCOME EMAIL
+# --------------------------------------------------------------------------
+MOTIVATIONAL_QUOTES = [
+    ("The future belongs to those who believe in the beauty of their dreams.", "Eleanor Roosevelt"),
+    ("Success is not final, failure is not fatal: it is the courage to continue that counts.", "Winston Churchill"),
+    ("Your limitation — it's only your imagination.", "Unknown"),
+    ("The only way to do great work is to love what you do.", "Steve Jobs"),
+    ("Don't watch the clock; do what it does. Keep going.", "Sam Levenson"),
+    ("Believe you can and you're halfway there.", "Theodore Roosevelt"),
+    ("It always seems impossible until it's done.", "Nelson Mandela"),
+    ("The best time to plant a tree was 20 years ago. The second best time is now.", "Chinese Proverb"),
+    ("Hard work beats talent when talent doesn't work hard.", "Tim Notke"),
+    ("You are never too old to set another goal or to dream a new dream.", "C.S. Lewis"),
+]
+
+class WelcomeEmailRequest(BaseModel):
+    email: str
+    full_name: str
+
+def _send_email_background(to_email: str, full_name: str):
+    """Send welcome email in a background thread so it doesn't block the API response."""
+    smtp_email = os.environ.get("SMTP_EMAIL")
+    smtp_password = os.environ.get("SMTP_APP_PASSWORD")
+    
+    if not smtp_email or not smtp_password:
+        print("SMTP credentials not configured. Skipping welcome email.")
+        return
+    
+    quote_text, quote_author = random.choice(MOTIVATIONAL_QUOTES)
+    first_name = full_name.split()[0] if full_name else "there"
+    
+    html_body = f"""
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
+      <div style="background: linear-gradient(135deg, #4f46e5, #7c3aed); padding: 40px 30px; text-align: center;">
+        <h1 style="color: #ffffff; font-size: 28px; margin: 0;">🎓 Welcome to SkillBridge AI!</h1>
+        <p style="color: #e0e7ff; font-size: 14px; margin-top: 8px;">Your AI-Powered Career Workspace</p>
+      </div>
+      
+      <div style="padding: 30px;">
+        <h2 style="color: #1e293b; font-size: 20px;">Hi {first_name}! 👋</h2>
+        <p style="color: #475569; font-size: 15px; line-height: 1.7;">
+          We're thrilled to have you on board! Your account has been successfully created and you're all set to supercharge your career journey.
+        </p>
+        
+        <div style="background: linear-gradient(135deg, #f8fafc, #eef2ff); border-left: 4px solid #4f46e5; border-radius: 12px; padding: 20px; margin: 24px 0;">
+          <p style="color: #4f46e5; font-size: 16px; font-style: italic; margin: 0; line-height: 1.6;">
+            "{quote_text}"
+          </p>
+          <p style="color: #6366f1; font-size: 13px; margin: 8px 0 0 0; font-weight: 600;">— {quote_author}</p>
+        </div>
+        
+        <h3 style="color: #1e293b; font-size: 16px; margin-top: 24px;">🚀 Here's what you can do:</h3>
+        <ul style="color: #475569; font-size: 14px; line-height: 2; padding-left: 20px;">
+          <li><strong>Build ATS-Optimized Resumes</strong> — AI-powered resume builder</li>
+          <li><strong>Match Jobs Instantly</strong> — Find your compatibility score</li>
+          <li><strong>Practice Mock Interviews</strong> — AI interviewer with real feedback</li>
+          <li><strong>Track Your Progress</strong> — Dashboard with career metrics</li>
+        </ul>
+        
+        <div style="text-align: center; margin-top: 30px;">
+          <p style="color: #64748b; font-size: 13px;">Start building your dream career today! 🌟</p>
+        </div>
+      </div>
+      
+      <div style="background: #f8fafc; padding: 20px 30px; text-align: center; border-top: 1px solid #e2e8f0;">
+        <p style="color: #94a3b8; font-size: 12px; margin: 0;">© 2026 SkillBridge AI — AI Career Workspace | Built with ❤️</p>
+      </div>
+    </div>
+    """
+    
+    try:
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = f"🎉 Welcome to SkillBridge AI, {first_name}! Your career journey starts now"
+        msg["From"] = f"SkillBridge AI <{smtp_email}>"
+        msg["To"] = to_email
+        msg.attach(MIMEText(html_body, "html"))
+        
+        sent = False
+        # Try Port 587 (STARTTLS - standard submission port, works in college/Wi-Fi networks)
+        try:
+            with smtplib.SMTP("smtp.gmail.com", 587, timeout=15) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(smtp_email, smtp_password)
+                server.sendmail(smtp_email, to_email, msg.as_string())
+                sent = True
+        except Exception as e587:
+            print(f"Port 587 attempt failed ({e587}), trying Port 465...")
+            # Fallback to Port 465 (SSL)
+            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
+                server.login(smtp_email, smtp_password)
+                server.sendmail(smtp_email, to_email, msg.as_string())
+                sent = True
+
+        if sent:
+            print(f"✅ Welcome email sent successfully to {to_email}")
+    except Exception as e:
+        print(f"❌ Failed to send welcome email to {to_email}: {e}")
+
+@app.post("/api/send-welcome-email")
+async def send_welcome_email(req: WelcomeEmailRequest):
+    """Send a motivational welcome email to a newly signed-up user."""
+    # Fire and forget — send in background thread
+    thread = threading.Thread(target=_send_email_background, args=(req.email, req.full_name))
+    thread.start()
+    return {"status": "ok", "message": f"Welcome email queued for {req.email}"}
 
 # --------------------------------------------------------------------------
 # 1. AI RESUME BUILDER & ATS SCORE
@@ -149,19 +267,28 @@ async def analyze_resume(payload: ATSAnalyzeRequest, client: Client = Depends(ge
     
     # Attempt AI Scoring with Gemini
     ai_prompt = f"""
-    You are an expert ATS (Applicant Tracking System) reviewer. Analyze this resume structured content:
-    Title: {title}
-    Skills: {skills}
-    Experience: {experience}
-    Education: {education}
-    Projects: {projects}
+    You are an elite, real-world Applicant Tracking System (ATS) algorithm and executive technical recruiter.
+    Conduct a thorough, realistic ATS parsing and scoring evaluation of this candidate's resume:
+    
+    Resume Title: {title}
+    Full Resume Content / Structure: {json.dumps(content, indent=2)}
+    
+    Evaluation Guidelines:
+    1. Score the resume realistically between 0.0 to 100.0 based on real industry ATS benchmarks:
+       - 85.0 - 98.0: High-quality resume with complete sections (skills, projects, education, experience), clear action verbs, and keyword density.
+       - 70.0 - 84.0: Good, competitive resume with solid skills and relevant details, minor areas for improvement.
+       - 55.0 - 69.0: Moderate resume with basic skills or missing detailed bullet points/metrics.
+       - Below 55.0: Incomplete resume missing multiple crucial sections.
+    2. Provide 3-5 concrete strengths.
+    3. Provide 3-5 actionable critical feedback points to help the candidate beat enterprise ATS filters.
+    4. Provide 4-6 high-impact recommended industry skills to add.
 
-    Evaluate it and output a JSON object with this schema:
+    Output STRICTLY a JSON object with this schema:
     {{
-        "ats_score": float, /* score from 0 to 100 */
-        "critical_feedback": [string], /* areas of improvement */
-        "strengths": [string], /* what was done well */
-        "suggested_skills": [string] /* missing industry skills to add */
+        "ats_score": float, /* Real calculated score from 0.0 to 100.0 (e.g. 84.5) */
+        "critical_feedback": [string],
+        "strengths": [string],
+        "suggested_skills": [string]
     }}
     """
     
@@ -170,54 +297,72 @@ async def analyze_resume(payload: ATSAnalyzeRequest, client: Client = Depends(ge
         
     # Standard Rule-based Fallback Analysis
     if not analysis:
-        # Simple heuristic calculations
-        score = 40.0
+        score = 25.0  # Base format score
         feedback = []
         strengths = []
         suggested = []
         
-        # Skill points
-        if len(skills) > 10:
-            score += 15
-            strengths.append("Diverse list of industry technical skills represented.")
-        elif len(skills) > 5:
+        # Check personal info / summary
+        if content.get("full_name") or content.get("name"):
+            score += 5
+        if content.get("email") or content.get("phone"):
+            score += 5
+        if content.get("summary") or content.get("headline"):
             score += 10
-            suggested.append("Consider listing more advanced tools/technologies.")
+            strengths.append("Clear executive headline/summary providing quick role context.")
         else:
-            feedback.append("Skills section is empty or too short. Include more domain-specific skills.")
-            suggested.extend(["Git", "SQL", "REST APIs", "Python", "Cloud Architecture"])
-            
-        # Experience points
-        if len(experience) > 2:
+            feedback.append("Add a concise 2-3 sentence professional summary at the top of your resume.")
+        
+        # Skills points (up to 25 pts)
+        if len(skills) >= 8:
+            score += 25
+            strengths.append(f"Strong technical skill breadth with {len(skills)} relevant keywords.")
+        elif len(skills) >= 4:
+            score += 18
+            strengths.append("Good core skillset listed.")
+            suggested.extend(["Docker", "PostgreSQL", "CI/CD Pipelines", "TypeScript"])
+        elif len(skills) > 0:
+            score += 10
+            feedback.append("Expand your skills section with specific frameworks, libraries, and developer tools.")
+            suggested.extend(["Git", "REST APIs", "SQL", "Python", "Cloud Platforms"])
+        else:
+            feedback.append("No technical skills detected. ATS parsers rely heavily on skill keywords.")
+            suggested.extend(["Python", "JavaScript", "SQL", "Git", "Docker"])
+
+        # Experience points (up to 20 pts)
+        if len(experience) >= 2:
             score += 20
-            strengths.append(f"Demonstrates consistent professional trajectory with {len(experience)} roles.")
+            strengths.append(f"Solid work history demonstrated across {len(experience)} positions.")
         elif len(experience) == 1:
-            score += 10
-            feedback.append("Single career entry. Elaborate more on projects or internships.")
+            score += 14
+            strengths.append("Professional experience entry present.")
+            feedback.append("Quantify your job achievements with metrics (e.g., improved speed by 30%).")
         else:
-            feedback.append("No professional history specified. Add internship or volunteer roles.")
-            
-        # Education points
-        if education:
-            score += 15
-            strengths.append("Academic qualifications listed clearly.")
-        else:
-            feedback.append("Add your formal degrees, diplomas or bootcamps.")
-            
-        # Projects points
+            feedback.append("Add internships, part-time roles, or open-source contributions to showcase work experience.")
+
+        # Projects points (up to 20 pts)
         if len(projects) >= 2:
-            score += 10
-            strengths.append("Practical experience shown through multiple projects.")
+            score += 20
+            strengths.append("Hands-on practical capability proven through multiple engineering projects.")
+        elif len(projects) == 1:
+            score += 12
+            feedback.append("Add at least 2 detailed projects highlighting tech stacks and problem-solving impact.")
         else:
-            feedback.append("Add more personal or work-related projects to demonstrate hands-on skill.")
-            
-        # Cap score at 100
-        score = min(score, 100.0)
+            feedback.append("Include practical personal or open-source projects with GitHub links.")
+
+        # Education points (up to 15 pts)
+        if education and len(education) > 0:
+            score += 15
+            strengths.append("Academic background and degree credentials clearly structured.")
+        else:
+            feedback.append("Add your degree, university name, and graduation year.")
+
+        score = min(round(score, 1), 98.0)
         analysis = {
-            "ats_score": round(score, 1),
+            "ats_score": score,
             "critical_feedback": feedback,
             "strengths": strengths,
-            "suggested_skills": suggested
+            "suggested_skills": suggested[:5]
         }
     
     # Save the updated ATS Score back to the database
@@ -233,6 +378,117 @@ async def analyze_resume(payload: ATSAnalyzeRequest, client: Client = Depends(ge
 class GenerateJobRequest(BaseModel):
     role: str
     company: Optional[str] = None
+
+@app.post("/api/jobs/search")
+async def search_live_jobs(payload: RealJobSearchRequest):
+    api_key = os.environ.get("JSEARCH_API_KEY", "ak_dosugtanxwsbkflptvj1mp641a206ei68v3mmgs91ozsw5g")
+    
+    # 1. Build search query
+    query_parts = []
+    if payload.query and payload.query.strip():
+        query = payload.query.strip()
+    else:
+        if payload.role and payload.role.strip():
+            query_parts.append(payload.role.strip())
+        if payload.skills and len(payload.skills) > 0:
+            skills_str = " ".join([s.strip() for s in payload.skills[:3] if s.strip()])
+            if skills_str:
+                query_parts.append(skills_str)
+        if payload.location and payload.location.strip():
+            query_parts.append(f"in {payload.location.strip()}")
+        elif not query_parts:
+            query_parts.append("software engineer remote")
+        
+        query = " ".join(query_parts).strip()
+    
+    if not query:
+        query = "software developer remote"
+        
+    params = {
+        "query": query,
+        "page": str(payload.page or 1),
+        "num_pages": str(payload.num_pages or 1)
+    }
+    if payload.employment_type and payload.employment_type.strip():
+        params["employment_types"] = payload.employment_type.strip()
+
+    headers = {
+        "X-API-Key": api_key
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as http_client:
+            response = await http_client.get(
+                "https://api.openwebninja.com/jsearch/search-v2",
+                params=params,
+                headers=headers
+            )
+        
+        if response.status_code != 200:
+            print(f"JSearch API error status: {response.status_code}, response: {response.text[:200]}")
+            return {
+                "success": False,
+                "query": query,
+                "count": 0,
+                "jobs": [],
+                "error": f"JSearch API status {response.status_code}"
+            }
+            
+        data = response.json()
+        raw_jobs = []
+        if isinstance(data.get("data"), dict):
+            raw_jobs = data.get("data", {}).get("jobs", [])
+        elif isinstance(data.get("data"), list):
+            raw_jobs = data.get("data", [])
+
+        formatted_jobs = []
+        for j in raw_jobs:
+            # Format salary
+            min_sal = j.get("job_min_salary")
+            max_sal = j.get("job_max_salary")
+            period = j.get("job_salary_period")
+            salary_display = None
+            if min_sal and max_sal:
+                salary_display = f"${int(min_sal):,} - ${int(max_sal):,} / {period or 'yr'}"
+            elif min_sal:
+                salary_display = f"From ${int(min_sal):,} / {period or 'yr'}"
+            elif j.get("job_salary_string"):
+                salary_display = j.get("job_salary_string")
+
+            formatted_jobs.append({
+                "id": j.get("job_id") or j.get("job_uid") or str(random.randint(10000, 99999)),
+                "title": j.get("job_title") or "Position",
+                "company": j.get("employer_name") or "Direct Employer",
+                "company_logo": j.get("employer_logo"),
+                "company_website": j.get("employer_website"),
+                "location": j.get("job_location") or j.get("job_city") or ("Remote" if j.get("job_is_remote") else "Worldwide"),
+                "city": j.get("job_city"),
+                "country": j.get("job_country"),
+                "is_remote": bool(j.get("job_is_remote")),
+                "employment_type": j.get("job_employment_type") or "Full-time",
+                "apply_link": j.get("job_apply_link") or (j.get("apply_options", [{}])[0].get("apply_link") if j.get("apply_options") else None),
+                "posted_at": j.get("job_posted_at") or "Recently",
+                "description": j.get("job_description") or "",
+                "publisher": j.get("job_publisher") or "Job Board",
+                "salary": salary_display,
+                "highlights": j.get("job_highlights") or {}
+            })
+
+        return {
+            "success": True,
+            "query": query,
+            "count": len(formatted_jobs),
+            "jobs": formatted_jobs
+        }
+    except Exception as e:
+        print(f"Exception in /api/jobs/search: {e}")
+        return {
+            "success": False,
+            "query": query,
+            "count": 0,
+            "jobs": [],
+            "error": str(e)
+        }
 
 @app.post("/api/job-description/generate")
 async def generate_job_specification(payload: GenerateJobRequest):
@@ -601,59 +857,95 @@ async def submit_answer(payload: SubmitAnswerRequest, client: Client = Depends(g
     
     # 2. Grade answer with AI
     ai_prompt = f"""
-    You are an AI interviewer grading a candidate's answer:
-    Question: {question.get('question_text')}
-    Ideal Answers/Sample: {question.get('sample_answer')}
-    Target Key Points: {question.get('key_points')}
-    
-    Candidate Answer: {payload.user_answer}
+    You are an expert technical and behavioral interview coach. Carefully analyze the candidate's answer to this specific question:
 
-    Assess the answer. Output a JSON object:
+    Question: {question.get('question_text')}
+    Question Type: {question.get('question_type')}
+    Expected Key Concepts: {question.get('key_points')}
+    Sample High-Quality Guideline: {question.get('sample_answer')}
+
+    Candidate's Submitted Answer:
+    "{payload.user_answer}"
+
+    EVALUATION INSTRUCTIONS:
+    1. Analyze the candidate's specific words, examples, and logic in direct relation to the question.
+    2. Provide constructive, structured feedback with exactly these three sections:
+       - 🎯 What You Covered: Acknowledge specific points or keywords they mentioned.
+       - ⚠️ Areas for Improvement: Point out specific missing details (e.g., lack of root cause, missing resolution, lack of metrics or tools, no STAR structure).
+       - 💡 Recommended STAR Framework: Provide concrete guidance on how to structure a winning answer (Situation, Task, Action, Result) tailored to this specific scenario.
+    3. If the answer is gibberish, empty, or keyboard mash (e.g., "jyhtgrfed", "asdfgh"), give Score = 0 and state clearly that the answer is invalid.
+    4. If the answer is a brief attempt (e.g. 1 short sentence), score between 30% - 50% and explain how to expand it.
+
+    Output a JSON object conforming to this schema:
     {{
-        "score": float, /* score out of 100 */
-        "ai_feedback": string /* detailed feedback including what they did well and how to improve. If their answer indicates they do not know, is empty, or is completely wrong/vague, grade it low (0-15%) and provide the correct/suggested answer guidelines so they can learn. */
+        "score": float, /* percentage score 0 to 100 */
+        "ai_feedback": string /* formatted with the 3 sections using bold headers and clear line breaks */
     }}
     """
     
     ai_result = await query_gemini(ai_prompt)
     grade = clean_json_response(ai_result) if ai_result else None
             
-    # Fallback grading
+    # Fallback grading (Personalized heuristics when AI is offline)
     if not grade:
-        lower_ans = payload.user_answer.lower().strip()
-        is_ignorant = "don't know" in lower_ans or "dont know" in lower_ans or len(lower_ans) < 6
+        ans_raw = payload.user_answer.strip()
+        lower_ans = ans_raw.lower()
+        words = ans_raw.split()
         
-        if is_ignorant:
-            score = 10.0
-            feedback = f"Vague or empty response. To answer this correctly, you should discuss key concepts: {', '.join(question.get('key_points', []))}. Expected guidelines: {question.get('sample_answer')}"
+        # Detect gibberish / low quality
+        is_dont_know = any(phrase in lower_ans for phrase in ["don't know", "dont know", "idk", "no idea", "pass", "skip", "nothing"])
+        has_too_few_words = len(words) < 4
+        vowel_count = sum(1 for c in lower_ans if c in "aeiou")
+        is_gibberish = len(words) == 1 and (vowel_count == 0 or (len(lower_ans) > 5 and vowel_count / len(lower_ans) < 0.2))
+
+        if is_gibberish:
+            grade = {
+                "score": 0.0,
+                "ai_feedback": f"❌ Invalid Response\n\nThe text '{ans_raw}' does not contain a meaningful response.\n\n💡 How to answer this question:\n{question.get('sample_answer')}"
+            }
+        elif is_dont_know or has_too_few_words:
+            grade = {
+                "score": 10.0,
+                "ai_feedback": f"⚠️ Response Too Brief\n\n🎯 What You Covered: Minimal or incomplete input.\n\n⚠️ Areas for Improvement: Interviewers look for concrete examples covering: {', '.join(question.get('key_points', []))}.\n\n💡 Recommended Approach:\nStructure your response with: 1) What the situation was, 2) The specific action you took, and 3) The positive outcome.\nSample guideline: {question.get('sample_answer')}"
+            }
         else:
-            score = 50.0
-            words = payload.user_answer.strip().split()
+            # Analyze what user actually said
+            matched_kp = [kp for kp in question.get("key_points", []) if kp.lower() in lower_ans]
+            score = 35.0
             
-            # Word count check
-            if len(words) > 30:
-                score += 20
-            elif len(words) > 10:
-                score += 10
+            if len(words) >= 35:
+                score += 25.0
+            elif len(words) >= 18:
+                score += 15.0
+            elif len(words) >= 8:
+                score += 5.0
                 
-            # Key point matching
-            matched_kp = []
-            for kp in question.get("key_points", []):
-                if kp.lower() in payload.user_answer.lower():
-                    score += 10
-                    matched_kp.append(kp)
-                    
+            score += min(len(matched_kp) * 15.0, 35.0)
             score = min(score, 100.0)
-            feedback = f"Good attempt. You covered keywords: {', '.join(matched_kp) if matched_kp else 'general concepts'}. "
-            if score < 70:
-                feedback += f"Try to structure your response using the STAR method. Expected guidelines: {question.get('sample_answer')}"
-            else:
-                feedback += "Strong answer showing direct engagement with the core prompt questions."
             
-        grade = {
-            "score": score,
-            "ai_feedback": feedback
-        }
+            # Extract user mentioned clues
+            user_clues = []
+            if "zoom" in lower_ans or "meeting" in lower_ans or "talk" in lower_ans or "call" in lower_ans:
+                user_clues.append("initiating communication (meetings/calls)")
+            if "time" in lower_ans or "pressure" in lower_ans or "deadline" in lower_ans:
+                user_clues.append("maintaining timeline and delivery focus")
+            if "bug" in lower_ans or "code" in lower_ans or "test" in lower_ans:
+                user_clues.append("technical problem identification")
+            if "work" in lower_ans or "team" in lower_ans:
+                user_clues.append("general teamwork awareness")
+                
+            what_covered = ", ".join(user_clues) if user_clues else f"basic response with {len(words)} words"
+            
+            feedback_parts = [
+                f"🎯 What You Covered:\nYou mentioned {what_covered}.",
+                f"⚠️ Areas for Improvement:\nYour answer lacks specific details about the root cause, how you actively listened to the other party, and the measurable outcome achieved. Expected core concepts: {', '.join(question.get('key_points', []))}.",
+                f"💡 Recommended STAR Framework:\n• Situation: Describe the exact conflict or obstacle.\n• Task: What needed to be resolved without impacting the sprint.\n• Action: How you collaborated and compromised constructively.\n• Result: The positive impact on the project and team dynamic.\n\n📌 Model Guideline:\n\"{question.get('sample_answer')}\""
+            ]
+            
+            grade = {
+                "score": score,
+                "ai_feedback": "\n\n".join(feedback_parts)
+            }
 
     # 3. Save Response
     try:

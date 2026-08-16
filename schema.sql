@@ -37,6 +37,7 @@ CREATE TABLE public.profiles (
     phone TEXT,
     headline TEXT,
     location TEXT,
+    avatar_url TEXT,
     education JSONB DEFAULT '[]'::jsonb NOT NULL,
     skills TEXT[] DEFAULT '{}'::text[] NOT NULL,
     experience JSONB DEFAULT '[]'::jsonb NOT NULL,

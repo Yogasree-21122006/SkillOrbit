@@ -1,16 +1,26 @@
-import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, CheckCircle2, RotateCw } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (location.state?.successMessage) {
+      setInfoMsg(location.state.successMessage);
+    }
+    if (location.state?.email) {
+      setEmail(location.state.email);
+    }
+  }, [location]);
   
   // Forgot Password modal/input state
   const [showForgotModal, setShowForgotModal] = useState(false);

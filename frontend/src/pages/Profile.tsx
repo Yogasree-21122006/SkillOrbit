@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabaseClient';
-import { Save, Plus, X, RotateCw } from 'lucide-react';
+import { Save, X, RotateCw, Camera, Trash2 } from 'lucide-react';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { AlertBanner } from '../components/AlertBanner';
 
 export const Profile: React.FC = () => {
-  const { session } = useAuth();
+  const { session, refreshProfile } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   
   const [loading, setLoading] = useState(true);
   const [saveLoading, setSaveLoading] = useState(false);
@@ -18,6 +19,7 @@ export const Profile: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [headline, setHeadline] = useState('');
   const [location, setLocation] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [skills, setSkills] = useState<string[]>([]);
   const [skillInput, setSkillInput] = useState('');
 
@@ -25,7 +27,6 @@ export const Profile: React.FC = () => {
   const [eduDegree, setEduDegree] = useState('');
   const [eduSchool, setEduSchool] = useState('');
   const [expTitle, setExpTitle] = useState('');
-  const [expCompany] = useState(''); // Keep as read-only or read/write
   const [expDetails, setExpDetails] = useState('');
 
   useEffect(() => {
@@ -47,6 +48,7 @@ export const Profile: React.FC = () => {
           setPhone(data.phone || '');
           setHeadline(data.headline || '');
           setLocation(data.location || '');
+          setAvatarUrl(data.avatar_url || null);
           setSkills(data.skills || []);
 
           if (data.education && data.education.length > 0) {
@@ -69,6 +71,53 @@ export const Profile: React.FC = () => {
     loadProfile();
   }, [session]);
 
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setAlert({ type: 'error', message: 'Please upload an image file (PNG, JPG, JPEG, WEBP).' });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX_SIZE = 300;
+        let width = img.width;
+        let height = img.height;
+        if (width > height) {
+          if (width > MAX_SIZE) {
+            height *= MAX_SIZE / width;
+            width = MAX_SIZE;
+          }
+        } else {
+          if (height > MAX_SIZE) {
+            width *= MAX_SIZE / height;
+            height = MAX_SIZE;
+          }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(img, 0, 0, width, height);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        setAvatarUrl(compressedDataUrl);
+      };
+      img.src = event.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemovePhoto = () => {
+    setAvatarUrl(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session) return;
@@ -86,6 +135,7 @@ export const Profile: React.FC = () => {
       phone,
       headline,
       location,
+      avatar_url: avatarUrl,
       skills,
       education,
       experience,
@@ -99,6 +149,7 @@ export const Profile: React.FC = () => {
 
       if (error) throw error;
 
+      await refreshProfile();
       setAlert({ type: 'success', message: 'Professional Profile updated successfully!' });
     } catch (err: any) {
       setAlert({ type: 'error', message: err.message || 'Failed to update profile.' });
@@ -132,6 +183,8 @@ export const Profile: React.FC = () => {
     );
   }
 
+  const initial = (fullName || email || 'U').substring(0, 2).toUpperCase();
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
       
@@ -153,6 +206,65 @@ export const Profile: React.FC = () => {
             {saveLoading ? <RotateCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save Profile
           </button>
+        </div>
+
+        {/* Profile Avatar Section */}
+        <div className="flex flex-col sm:flex-row items-center gap-6 bg-slate-50 border border-slate-200/80 rounded-2xl p-5">
+          <div className="relative group">
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Profile Avatar"
+                className="h-24 w-24 rounded-full object-cover border-2 border-indigo-500 shadow-md"
+              />
+            ) : (
+              <div className="flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white text-2xl font-black shadow-md">
+                {initial}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="absolute bottom-0 right-0 p-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg transition"
+              title="Change Photo"
+            >
+              <Camera className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 text-center sm:text-left space-y-2">
+            <h3 className="text-base font-bold text-slate-900">Profile Photo</h3>
+            <p className="text-xs text-slate-500 max-w-md">
+              Upload your photo to personalize your profile and display it across the platform. (JPG, PNG, WEBP recommended)
+            </p>
+            <div className="flex items-center justify-center sm:justify-start gap-3 pt-1">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-sm transition"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Upload Photo
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 text-xs font-semibold transition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Basic Fields Grid */}

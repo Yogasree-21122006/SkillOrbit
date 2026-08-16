@@ -79,18 +79,37 @@ export const SignupPage: React.FC = () => {
         if (profileError) {
           console.error('Failed to create user profile row:', profileError);
         }
+
+        // 4. Send welcome motivational email (fire and forget)
+        try {
+          const backendUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+          fetch(`${backendUrl}/api/send-welcome-email`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, full_name: fullName }),
+          }).catch((emailErr) => console.log('Welcome email send skipped:', emailErr));
+        } catch {
+          // Email send failure should never block signup
+        }
+
+        // 5. Sign out so user can perform clean login on Login Page
+        await supabase.auth.signOut();
         
-        // Auto-redirect since user is logged in
-        navigate('/dashboard');
+        // 6. Navigate to /login with prefilled email & success notice
+        navigate('/login', {
+          state: {
+            successMessage: '🎉 Account created successfully! Please sign in with your credentials.',
+            email: email,
+          },
+        });
       } else {
-        // Email confirmation is ON. Explain to user they must verify
-        setSuccessMsg('Account created successfully! Please check your email to confirm your account before logging in.');
-        
-        // Clear fields
-        setFullName('');
-        setEmail('');
-        setPassword('');
-        setConfirmPassword('');
+        // If email confirmation is ON (fallback)
+        navigate('/login', {
+          state: {
+            successMessage: 'Account created! Please check your email and then sign in.',
+            email: email,
+          },
+        });
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'An error occurred during account creation.');
@@ -98,6 +117,7 @@ export const SignupPage: React.FC = () => {
       setLoading(false);
     }
   };
+
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 sm:px-6 lg:px-8">
